@@ -109,8 +109,23 @@ post_marker_after_own_pr_footer() {
   python3 -c 'import json,sys; b=json.load(open(sys.argv[1]))["body"]; sys.exit(not b.endswith("own PR._\n\n<!-- the-judge -->"))' "$FG/payload-1.json"
 }
 
+post_custom_marker() {
+  post_setup APPROVE
+  FAKE_GH_AUTHOR=alice post --pr 7 --repo o/r --marker '<!-- the-sentinel -->'
+  python3 -c 'import json,sys; b=json.load(open(sys.argv[1]))["body"]; sys.exit(not b.endswith("\n\n<!-- the-sentinel -->") or "the-judge" in b)' "$FG/payload-1.json"
+  local rc=0
+  post_setup APPROVE
+  post --pr 7 --repo o/r --marker || rc=$?
+  [ "$rc" -eq 1 ]
+  [ ! -s "$FG/log" ]
+  post_setup APPROVE
+  FAKE_GH_POST_FAIL=1 FAKE_GH_AUTHOR=alice post --pr 7 --repo o/r --marker '<!-- the-sentinel -->'
+  python3 -c 'import json,sys; b=json.load(open(sys.argv[1]))["body"]; sys.exit(not b.endswith("\n\n<!-- the-sentinel -->"))' "$FG/payload-2.json"
+}
+
 t "post_review: body ends with marker" post_body_ends_with_marker
 t "post_review: marker follows own pr footer" post_marker_after_own_pr_footer
+t "post_review: --marker replaces the default marker" post_custom_marker
 
 # rejected_footer <verdict>: the CCR-15 footer text for <verdict>.
 rejected_footer() {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Post a gate-checked the-judge review to one PR as a single GitHub review.
 
-Usage: post_review.py findings.json --pr N --repo owner/repo
+Usage: post_review.py findings.json --pr N --repo owner/repo [--marker "<!-- name -->"]
 """
 
 # invariant: refuse to POST if review_gate.py is non-zero so a failed lint
@@ -19,7 +19,10 @@ import subprocess
 import sys
 import tempfile
 
-USAGE = "usage: post_review.py findings.json --pr N --repo owner/repo"
+USAGE = (
+    "usage: post_review.py findings.json --pr N --repo owner/repo"
+    ' [--marker "<!-- name -->"]'
+)
 DEFAULT_LOGIN = "github-actions[bot]"
 MARKER = "<!-- the-judge -->"
 RETRYABLE_EVENTS = ("APPROVE", "REQUEST_CHANGES")
@@ -69,19 +72,22 @@ def flag(argv: list[str], name: str) -> str | None:
     return None if value.startswith("--") else value
 
 
-def parse_args(argv: list[str]) -> tuple[str, str, str]:
-    """Read the findings path, PR number and repository, exiting with usage.
+def parse_args(argv: list[str]) -> tuple[str, str, str, str]:
+    """Read the findings path, PR number, repository and marker, exiting with usage.
 
     Args:
         argv: Command-line arguments without the program name.
 
     Returns:
-        The findings path, the PR number and the `owner/repo` string.
+        The findings path, the PR number, the `owner/repo` string and the marker.
     """
     pr_number, repo = flag(argv, "--pr"), flag(argv, "--repo")
-    if not argv or not pr_number or not repo:
+    # why: each skill counts its own rounds by marker, so a skill sharing this
+    # script must not inherit the-judge's marker.
+    marker = flag(argv, "--marker") if "--marker" in argv else MARKER
+    if not argv or not pr_number or not repo or not marker:
         sys.exit(USAGE)
-    return argv[0], pr_number, repo
+    return argv[0], pr_number, repo, marker
 
 
 def check_gate(findings_path: str) -> None:
@@ -96,13 +102,16 @@ def check_gate(findings_path: str) -> None:
         sys.exit(f"refusing to post, gate failed:\n{out}{err}")
 
 
-def build_payload(data: dict, author: str, *, rejected: bool = False) -> dict:
+def build_payload(
+    data: dict, author: str, *, rejected: bool = False, marker: str = MARKER
+) -> dict:
     """Build the review payload, downgrading the verdict when it cannot post.
 
     Args:
         data: The parsed findings.json.
         author: Login of the PR author.
         rejected: GitHub already rejected the verdict event once.
+        marker: Hidden marker appended to the body.
 
     Returns:
         The payload with body, event and inline comments.
@@ -130,7 +139,7 @@ def build_payload(data: dict, author: str, *, rejected: bool = False) -> dict:
         for f in data["findings"]
         if f.get("severity") != "pre-existing" and f.get("line")
     ]
-    return {"body": f"{body}\n\n{MARKER}", "event": event, "comments": comments}
+    return {"body": f"{body}\n\n{marker}", "event": event, "comments": comments}
 
 
 def submit(repo: str, number: int, payload: dict) -> tuple[int, str, str]:
@@ -167,18 +176,20 @@ def submit(repo: str, number: int, payload: dict) -> tuple[int, str, str]:
 
 def main() -> None:
     """Gate the findings file, then post it as one review."""
-    findings_path, pr_number, repo = parse_args(sys.argv[1:])
+    findings_path, pr_number, repo, marker = parse_args(sys.argv[1:])
     check_gate(findings_path)
     data = json.loads(Path(findings_path).read_text(encoding="utf-8"))
     pr = gh_json(["pr", "view", pr_number, "--repo", repo, "--json", "number,author"])
-    payload = build_payload(data, pr["author"]["login"])
+    payload = build_payload(data, pr["author"]["login"], marker=marker)
     comments = payload["comments"]
 
     rc, out, err = submit(repo, pr["number"], payload)
     # why: no official source names the status GitHub returns when Actions may
     # not approve, so the retry keys on the event type, not the status code.
     if rc != 0 and payload["event"] in RETRYABLE_EVENTS:
-        payload = build_payload(data, pr["author"]["login"], rejected=True)
+        payload = build_payload(
+            data, pr["author"]["login"], rejected=True, marker=marker
+        )
         rc, out, err = submit(repo, pr["number"], payload)
     if rc != 0:
         msg = err or out

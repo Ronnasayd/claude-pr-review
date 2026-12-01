@@ -1,6 +1,6 @@
 # Static tests for the central workflow (CCR-03..05, 10, 19..23) and caller template (CCR-02, 24).
 # Sourced by tests/run.sh. Needs mikefarah yq v4.
-W=$ROOT/.github/workflows/claude-review.yml
+# why: the-judge and the-sentinel pipelines must stay identical except for the values set per suite below.
 
 wq() { yq -r "$1" "$W"; }
 step() { wq ".jobs.review.steps[$1]$2"; }
@@ -47,7 +47,7 @@ wf_skips_dependabot() {
 }
 
 wf_concurrency() {
-  [ "$(wq '.jobs.review.concurrency.group')" = 'claude-review-${{ github.repository }}-${{ github.event.pull_request.number }}' ]
+  [ "$(wq '.jobs.review.concurrency.group')" = "$WF_NAME"'-${{ github.repository }}-${{ github.event.pull_request.number }}' ]
   [ "$(wq '.jobs.review.concurrency.cancel-in-progress')" = true ]
   [ "$(wq '.concurrency')" = null ]
 }
@@ -82,12 +82,12 @@ wf_installs_skill() {
   claude=$(step_index '.value.uses == "anthropics/claude-code-action@v1"')
   [ "$install" -eq 3 ]
   [ "$claude" -eq 4 ]
-  [ "$(step 3 .run)" = 'mkdir -p ~/.claude/skills && cp -r _ci/skills/the-judge ~/.claude/skills/ && rm -rf _ci' ]
+  [ "$(step 3 .run)" = "mkdir -p ~/.claude/skills && cp -r $WF_SKILL_DIRS ~/.claude/skills/ && rm -rf _ci" ]
   [ "$(wq '.jobs.review.steps | length')" -eq 5 ]
 }
 
 wf_claude_prompt_and_args() {
-  [ "$(claude_step .with.prompt)" = '/the-judge Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}. Write the review in English.' ]
+  [ "$(claude_step .with.prompt)" = "/$WF_SKILL"' Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}. Write the review in English.' ]
   [ "$(claude_step .with.github_token)" = '${{ github.token }}' ]
   [ "$(claude_step .with.claude_args | tr -s ' \n' '  ' | sed 's/ $//')" = \
     '--model sonnet --max-turns 60 --allowedTools "Skill,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,Bash"' ]
@@ -97,22 +97,6 @@ wf_bot_login_env() {
   [ "$(claude_step '.env | to_entries | map(.key + "=" + .value) | join(",")')" = 'JUDGE_BOT_LOGIN=github-actions[bot]' ]
 }
 
-t "workflow: only CLAUDE_TOKENS secret, required" wf_only_claude_tokens_secret
-t "workflow: permissions exactly contents read and pull-requests write" wf_permissions_exact
-t "workflow: no id-token permission" wf_no_id_token
-t "workflow: skips drafts" wf_skips_drafts
-t "workflow: skips forks" wf_skips_forks
-t "workflow: skips dependabot" wf_skips_dependabot
-t "workflow: concurrency per repo and pr cancels in progress" wf_concurrency
-t "workflow: pr checkout with full history" wf_pr_checkout
-t "workflow: central checkout at v1 without persisted credentials" wf_central_checkout
-t "workflow: picker step reads CLAUDE_TOKENS" wf_picker_step
-t "workflow: token only via step output" wf_token_via_output
-t "workflow: installs skill to home and removes _ci before claude" wf_installs_skill
-t "workflow: claude prompt and args" wf_claude_prompt_and_args
-t "workflow: bot login env on claude step" wf_bot_login_env
-
-C=$ROOT/caller/claude-review.yml
 cq() { yq -r "$1" "$C"; }
 
 caller_triggers() {
@@ -126,7 +110,7 @@ caller_one_job() {
 }
 
 caller_uses_central() {
-  [ "$(cq '.jobs.review.uses')" = Ronnasayd/claude-pr-review/.github/workflows/claude-review.yml@v1 ]
+  [ "$(cq '.jobs.review.uses')" = "Ronnasayd/claude-pr-review/.github/workflows/$WF_NAME.yml@v1" ]
   [ "$(cq '.jobs.review.permissions | to_entries | map(.key + "=" + .value) | join(",")')" = "contents=read,pull-requests=write" ]
   [ "$(cq '.jobs.review.secrets | to_entries | map(.key + "=" + .value) | join(",")')" = 'CLAUDE_TOKENS=${{ secrets.CLAUDE_TOKENS }}' ]
 }
@@ -147,8 +131,31 @@ central_never_reviews_itself() {
   done
 }
 
-t "caller: triggers on open, sync, reopen and ready for review" caller_triggers
-t "caller: one job" caller_one_job
-t "caller: uses central workflow at v1 with permissions and secret" caller_uses_central
-t "caller: no secrets inherit" caller_no_secrets_inherit
-t "caller: central repo never reviews itself" central_never_reviews_itself
+# suite <workflow name> <skill> <skill dirs copied from _ci>: runs every workflow and caller test on that pair.
+suite() {
+  WF_NAME=$1 WF_SKILL=$2 WF_SKILL_DIRS=$3
+  W=$ROOT/.github/workflows/$WF_NAME.yml
+  C=$ROOT/caller/$WF_NAME.yml
+  t "workflow($WF_SKILL): only CLAUDE_TOKENS secret, required" wf_only_claude_tokens_secret
+  t "workflow($WF_SKILL): permissions exactly contents read and pull-requests write" wf_permissions_exact
+  t "workflow($WF_SKILL): no id-token permission" wf_no_id_token
+  t "workflow($WF_SKILL): skips drafts" wf_skips_drafts
+  t "workflow($WF_SKILL): skips forks" wf_skips_forks
+  t "workflow($WF_SKILL): skips dependabot" wf_skips_dependabot
+  t "workflow($WF_SKILL): concurrency per repo and pr cancels in progress" wf_concurrency
+  t "workflow($WF_SKILL): pr checkout with full history" wf_pr_checkout
+  t "workflow($WF_SKILL): central checkout at v1 without persisted credentials" wf_central_checkout
+  t "workflow($WF_SKILL): picker step reads CLAUDE_TOKENS" wf_picker_step
+  t "workflow($WF_SKILL): token only via step output" wf_token_via_output
+  t "workflow($WF_SKILL): installs skill to home and removes _ci before claude" wf_installs_skill
+  t "workflow($WF_SKILL): claude prompt and args" wf_claude_prompt_and_args
+  t "workflow($WF_SKILL): bot login env on claude step" wf_bot_login_env
+  t "caller($WF_SKILL): triggers on open, sync, reopen and ready for review" caller_triggers
+  t "caller($WF_SKILL): one job" caller_one_job
+  t "caller($WF_SKILL): uses central workflow at v1 with permissions and secret" caller_uses_central
+  t "caller($WF_SKILL): no secrets inherit" caller_no_secrets_inherit
+  t "caller($WF_SKILL): central repo never reviews itself" central_never_reviews_itself
+}
+
+suite claude-review the-judge _ci/skills/the-judge
+suite claude-security-review the-sentinel "_ci/skills/the-judge _ci/skills/the-sentinel"

@@ -60,8 +60,11 @@ For each repository it:
 
 1. Sets the `CLAUDE_TOKENS` secret.
 2. Enables `can_approve_pull_request_reviews`. On a 409 it prints a warning and goes on; enable the option in the organization settings.
-3. Skips the repository when `.github/workflows/claude-review.yml` already exists on the default branch.
-4. Otherwise creates the branch `add-claude-review` with the caller workflow from `v1` and opens a PR. When that branch already exists, it assumes an earlier run opened the PR and skips.
+3. For each of the two review workflows, the-judge's `claude-review.yml` and the-sentinel's `claude-security-review.yml`:
+   1. Skips it when `.github/workflows/<name>.yml` already exists on the default branch.
+   2. Otherwise creates its own branch (`add-claude-review` or `add-claude-security-review`) with the caller workflow from `v1` and opens a PR. When that branch already exists, it assumes an earlier run opened the PR and skips.
+
+A repository that already runs the-judge therefore gets one PR, for the-sentinel only. To install only one of them, remove the other entry from the `workflows` array.
 
 The `gh` token needs the `workflow` scope (`gh auth refresh -s workflow`), because the script writes under `.github/workflows` through the API. Prefix the command with a space so the tokens stay out of the shell history (with `HISTCONTROL=ignorespace` in bash, or `setopt HIST_IGNORE_SPACE` in zsh).
 
@@ -79,12 +82,33 @@ The `gh` token needs the `workflow` scope (`gh auth refresh -s workflow`), becau
 - `SKILL.md` Step 0 takes the PR number and repository from the prompt and passes `--repo <owner>/<repo>` to every `gh pr` call; it never reads the checked-out branch.
 - Neither the skill nor `post_review.py` calls `gh api user` (it fails with a bot token). The own login is `JUDGE_BOT_LOGIN`, default `github-actions[bot]`.
 - Previous rounds are the reviews by that login whose body contains `<!-- the-judge -->`; round = count + 1, and the latest one's `commit_id` is the last reviewed commit.
-- `post_review.py` appends `<!-- the-judge -->` to every review body.
+- `post_review.py` appends `<!-- the-judge -->` to every review body, or the value of `--marker` when given (the-sentinel passes `<!-- the-sentinel -->`).
 - `post_review.py` requires `--pr <number> --repo <owner>/<repo>`.
 - A rejected APPROVE or REQUEST_CHANGES is retried once as COMMENT with the footer `Intended verdict: <VERDICT>. Posted as a comment because GitHub rejected the <VERDICT> event for this repository.`; a rejected COMMENT or a rejected retry exits 1.
 - Scripts are called by absolute path, `python3 ~/.claude/skills/the-judge/scripts/<name>.py`, because the working directory is the caller's checkout.
 - Convergence Contract: in CI every push starts a round, so round 4 and later post only the Resolution table and new 🔴 findings, instead of never running a fourth round.
 - Troubleshooting and Step 0 never ask the user to act: on a failed precondition the skill must stop and report the reason in the output, and the job log carries it.
+
+## Security review skill (the-sentinel)
+
+`skills/the-sentinel` is a security-focused reviewer in the-judge's style. It is not part of aipp. It writes a threat model of the diff, runs `scripts/scan_security.py` (security sinks on added lines; secret values print as `[redacted]`), traces each candidate from an attacker-controlled source to a sink, and posts one review marked `<!-- the-sentinel -->`, so its rounds never mix with the-judge's.
+
+It reuses the-judge's gate, poster, bypass scan and comment voice from `~/.claude/skills/the-judge/`, so install both directories side by side:
+
+```bash
+mkdir -p ~/.claude/skills && cp -r skills/the-judge skills/the-sentinel ~/.claude/skills/
+```
+
+Then ask for it with `/the-sentinel Review PR #<number> in <owner>/<repo>`.
+
+In CI it has its own pair of workflows, identical to the-judge's except for the name, the concurrency group (`claude-security-review-...`, so the two reviews never cancel each other), the skills installed (both directories) and the prompt (`/the-sentinel`). To run it on a repository, copy the caller next to the-judge's, with the same `CLAUDE_TOKENS` secret:
+
+```bash
+gh api 'repos/Ronnasayd/claude-pr-review/contents/caller/claude-security-review.yml?ref=v1' \
+  -H 'Accept: application/vnd.github.raw' > .github/workflows/claude-security-review.yml
+```
+
+`scripts/set-claude-multi-repos.sh` installs it on several repositories (see Set up several repositories).
 
 ## Caveats
 
@@ -99,7 +123,7 @@ The `gh` token needs the `workflow` scope (`gh auth refresh -s workflow`), becau
 
 ```bash
 bash tests/run.sh
-docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 .github/workflows/claude-review.yml .github/workflows/tests.yml caller/claude-review.yml
+docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 .github/workflows/claude-review.yml .github/workflows/claude-security-review.yml .github/workflows/tests.yml caller/claude-review.yml caller/claude-security-review.yml
 ```
 
 `.github/workflows/tests.yml` runs both commands on every push. It checks out `aipp` at the commit the skill copy tracks, so update its `ref` after a re-sync.
