@@ -25,9 +25,12 @@ EOF
     CLAUDE_TOKENS=tok bash "$ROOT/scripts/set-claude-multi-repos.sh"
 }
 
+# why: the repo list grows; counting it from the script keeps the per-repo assertions in step with it.
+repo_count() { awk '/^repos=\(/ { f = 1; next } f && /^\)/ { exit } f && NF { n++ } END { print n }' "$ROOT/scripts/set-claude-multi-repos.sh"; }
+
 multi_opens_pr_only_where_missing() {
   multi Ronnasayd/dotfiles
-  [ "$(grep -c '^secret set CLAUDE_TOKENS --body tok --repo ' "$WORK/multi.log")" -eq 8 ]
+  [ "$(grep -c '^secret set CLAUDE_TOKENS --body tok --repo ' "$WORK/multi.log")" -eq "$(repo_count)" ]
   grep -qx 'api repos/Ronnasayd/dotfiles/git/refs -f ref=refs/heads/add-claude-review -f sha=abc123 --silent' "$WORK/multi.log"
   [ "$(grep -c -- '-X PUT repos/.*/contents/' "$WORK/multi.log")" -eq 1 ]
   grep -q -- "-X PUT repos/Ronnasayd/dotfiles/contents/.github/workflows/claude-review.yml .*-f content=$(printf 'name: claude-review.yml\n' | base64 -w0) -f branch=add-claude-review" "$WORK/multi.log"
@@ -43,19 +46,19 @@ multi_skips_when_branch_exists() {
 
 multi_allows_bot_approvals_on_every_repo() {
   multi Ronnasayd/dotfiles
-  [ "$(grep -c '^api -X PUT repos/Ronnasayd/[^/]*/actions/permissions/workflow -F can_approve_pull_request_reviews=true --silent$' "$WORK/multi.log")" -eq 8 ]
+  [ "$(grep -c '^api -X PUT repos/Ronnasayd/[^/]*/actions/permissions/workflow -F can_approve_pull_request_reviews=true --silent$' "$WORK/multi.log")" -eq "$(repo_count)" ]
 }
 
 multi_continues_when_approval_setting_is_rejected() {
   PERM_FAIL=yes multi Ronnasayd/dotfiles 2>"$WORK/multi.err"
-  [ "$(grep -c '^secret set CLAUDE_TOKENS' "$WORK/multi.log")" -eq 8 ]
+  [ "$(grep -c '^secret set CLAUDE_TOKENS' "$WORK/multi.log")" -eq "$(repo_count)" ]
   grep -q '^pr create --repo Ronnasayd/dotfiles ' "$WORK/multi.log"
-  [ "$(grep -c 'can_approve_pull_request_reviews' "$WORK/multi.err")" -eq 8 ]
+  [ "$(grep -c 'can_approve_pull_request_reviews' "$WORK/multi.err")" -eq "$(repo_count)" ]
 }
 
 multi_installs_security_workflow_where_missing() {
   MISSING_SEC=Ronnasayd/aipp multi Ronnasayd/dotfiles
-  [ "$(grep -c '^secret set CLAUDE_TOKENS' "$WORK/multi.log")" -eq 8 ]
+  [ "$(grep -c '^secret set CLAUDE_TOKENS' "$WORK/multi.log")" -eq "$(repo_count)" ]
   grep -qx 'api repos/Ronnasayd/aipp/git/refs -f ref=refs/heads/add-claude-security-review -f sha=abc123 --silent' "$WORK/multi.log"
   grep -q -- "-X PUT repos/Ronnasayd/aipp/contents/.github/workflows/claude-security-review.yml .*-f content=$(printf 'name: claude-security-review.yml\n' | base64 -w0) -f branch=add-claude-security-review" "$WORK/multi.log"
   grep -q '^pr create --repo Ronnasayd/aipp --base main --head add-claude-security-review --title chore(ci): add Claude security review workflow ' "$WORK/multi.log"

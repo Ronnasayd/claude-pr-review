@@ -2,6 +2,12 @@ name: Claude review
 
 on:
   workflow_call:
+    inputs:
+      report-artifact:
+        description: Name of an artifact from the same run holding ci-report.json (ci-report/v1). Empty skips it.
+        type: string
+        required: false
+        default: ""
     secrets:
       CLAUDE_TOKENS:
         required: true
@@ -32,6 +38,21 @@ jobs:
         run: bash _ci/scripts/pick-token.sh
         env:
           TOKENS: ${{ secrets.CLAUDE_TOKENS }}
+      # why: runner.temp sits outside the checkout, so files committed in the PR cannot pose as the report.
+      - name: Download CI report
+        if: ${{ inputs.report-artifact != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.report-artifact }}
+          path: ${{ runner.temp }}/ci-report
+      - name: Validate CI report
+        id: report
+        if: ${{ inputs.report-artifact != '' }}
+        run: bash _ci/scripts/validate-report.sh
+        env:
+          REPORT_DIR: ${{ runner.temp }}/ci-report
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       # why: the action restores .claude/ from the base branch, so the skill lives in the user scope.
       - name: Install skill
         run: mkdir -p ~/.claude/skills && cp -r _ci/skills/the-judge ~/.claude/skills/ && rm -rf _ci
@@ -41,7 +62,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ steps.pick.outputs.token }}
           github_token: ${{ github.token }}
-          prompt: "/the-judge Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}. Write the review in English."
+          prompt: "/the-judge Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}. Write the review in English.${{ steps.report.outputs.note }}"
           claude_args: >-
             --model sonnet
             --max-turns 60

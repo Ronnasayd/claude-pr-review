@@ -12,6 +12,7 @@ repos=(
   Ronnasayd/claude-warmup
   Ronnasayd/vrep-mcp
   Ronnasayd/ulauncher-css-unit-converter
+  Ronnasayd/f1-game
 )
 # invariant: each entry is <caller file stem>|<install branch>|<PR title>; the stem names both caller/<stem>.yml and .github/workflows/<stem>.yml.
 workflows=(

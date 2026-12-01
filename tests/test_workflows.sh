@@ -11,7 +11,12 @@ wf_only_claude_tokens_secret() {
   [ "$(wq '.on | keys | join(",")')" = workflow_call ]
   [ "$(wq '.on.workflow_call.secrets | keys | join(",")')" = CLAUDE_TOKENS ]
   [ "$(wq '.on.workflow_call.secrets.CLAUDE_TOKENS.required')" = true ]
-  [ "$(wq '.on.workflow_call.inputs')" = null ]
+  if [ "$WF_REPORT" = yes ]; then
+    [ "$(wq '.on.workflow_call.inputs | keys | join(",")')" = report-artifact ]
+    [ "$(wq '.on.workflow_call.inputs.report-artifact | [.type, .required, .default] | map(tostring) | join(",")')" = "string,false," ]
+  else
+    [ "$(wq '.on.workflow_call.inputs')" = null ]
+  fi
   ! grep -q 'CI_TEMPLATES_TOKEN' "$W"
 }
 
@@ -80,14 +85,14 @@ wf_installs_skill() {
   local install claude
   install=$(step_index '.value.name == "Install skill"')
   claude=$(step_index '.value.uses == "anthropics/claude-code-action@v1"')
-  [ "$install" -eq 3 ]
-  [ "$claude" -eq 4 ]
-  [ "$(step 3 .run)" = "mkdir -p ~/.claude/skills && cp -r $WF_SKILL_DIRS ~/.claude/skills/ && rm -rf _ci" ]
-  [ "$(wq '.jobs.review.steps | length')" -eq 5 ]
+  [ "$install" -eq $((3 + REPORT_STEPS)) ]
+  [ "$claude" -eq $((4 + REPORT_STEPS)) ]
+  [ "$(step "$install" .run)" = "mkdir -p ~/.claude/skills && cp -r $WF_SKILL_DIRS ~/.claude/skills/ && rm -rf _ci" ]
+  [ "$(wq '.jobs.review.steps | length')" -eq $((5 + REPORT_STEPS)) ]
 }
 
 wf_claude_prompt_and_args() {
-  [ "$(claude_step .with.prompt)" = "/$WF_SKILL"' Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}. Write the review in English.' ]
+  [ "$(claude_step .with.prompt)" = "/$WF_SKILL"' Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}. Write the review in English.'"$PROMPT_SUFFIX" ]
   [ "$(claude_step .with.github_token)" = '${{ github.token }}' ]
   [ "$(claude_step .with.claude_args | tr -s ' \n' '  ' | sed 's/ $//')" = \
     '--model sonnet --max-turns 60 --allowedTools "Skill,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,Bash"' ]
@@ -95,6 +100,20 @@ wf_claude_prompt_and_args() {
 
 wf_bot_login_env() {
   [ "$(claude_step '.env | to_entries | map(.key + "=" + .value) | join(",")')" = 'JUDGE_BOT_LOGIN=github-actions[bot]' ]
+}
+
+# invariant: both report steps run only when the input is set, before _ci is removed, and the download never fails the job.
+wf_report_steps() {
+  local cond="\${{ inputs.report-artifact != '' }}"
+  [ "$(step 3 .name)" = "Download CI report" ]
+  [ "$(step 3 .uses)" = actions/download-artifact@v8 ]
+  [ "$(step 3 .if)" = "$cond" ]
+  [ "$(step 3 .continue-on-error)" = true ]
+  [ "$(step 3 '.with | to_entries | map(.key + "=" + .value) | join(",")')" = 'name=${{ inputs.report-artifact }},path=${{ runner.temp }}/ci-report' ]
+  [ "$(step 4 .id)" = report ]
+  [ "$(step 4 .if)" = "$cond" ]
+  [ "$(step 4 .run)" = 'bash _ci/scripts/validate-report.sh' ]
+  [ "$(step 4 '.env | to_entries | map(.key + "=" + .value) | join(",")')" = 'REPORT_DIR=${{ runner.temp }}/ci-report,HEAD_SHA=${{ github.event.pull_request.head.sha }}' ]
 }
 
 cq() { yq -r "$1" "$C"; }
@@ -131,9 +150,11 @@ central_never_reviews_itself() {
   done
 }
 
-# suite <workflow name> <skill> <skill dirs copied from _ci>: runs every workflow and caller test on that pair.
+# suite <workflow name> <skill> <skill dirs copied from _ci> <report yes|no>: runs every workflow and caller test on that pair.
 suite() {
-  WF_NAME=$1 WF_SKILL=$2 WF_SKILL_DIRS=$3
+  WF_NAME=$1 WF_SKILL=$2 WF_SKILL_DIRS=$3 WF_REPORT=$4
+  REPORT_STEPS=0 PROMPT_SUFFIX=
+  if [ "$WF_REPORT" = yes ]; then REPORT_STEPS=2 PROMPT_SUFFIX='${{ steps.report.outputs.note }}'; fi
   W=$ROOT/.github/workflows/$WF_NAME.yml
   C=$ROOT/caller/$WF_NAME.yml
   t "workflow($WF_SKILL): only CLAUDE_TOKENS secret, required" wf_only_claude_tokens_secret
@@ -150,6 +171,7 @@ suite() {
   t "workflow($WF_SKILL): installs skill to home and removes _ci before claude" wf_installs_skill
   t "workflow($WF_SKILL): claude prompt and args" wf_claude_prompt_and_args
   t "workflow($WF_SKILL): bot login env on claude step" wf_bot_login_env
+  if [ "$WF_REPORT" = yes ]; then t "workflow($WF_SKILL): optional ci report download and validation" wf_report_steps; fi
   t "caller($WF_SKILL): triggers on open, sync, reopen and ready for review" caller_triggers
   t "caller($WF_SKILL): one job" caller_one_job
   t "caller($WF_SKILL): uses central workflow at v1 with permissions and secret" caller_uses_central
@@ -157,5 +179,5 @@ suite() {
   t "caller($WF_SKILL): central repo never reviews itself" central_never_reviews_itself
 }
 
-suite claude-review the-judge _ci/skills/the-judge
-suite claude-security-review the-sentinel "_ci/skills/the-judge _ci/skills/the-sentinel"
+suite claude-review the-judge _ci/skills/the-judge yes
+suite claude-security-review the-sentinel "_ci/skills/the-judge _ci/skills/the-sentinel" no

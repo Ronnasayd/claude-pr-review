@@ -88,6 +88,74 @@ The `gh` token needs the `workflow` scope (`gh auth refresh -s workflow`), becau
 - Scripts are called by absolute path, `python3 ~/.claude/skills/the-judge/scripts/<name>.py`, because the working directory is the caller's checkout.
 - Convergence Contract: in CI every push starts a round, so round 4 and later post only the Resolution table and new 🔴 findings, instead of never running a fourth round.
 - Troubleshooting and Step 0 never ask the user to act: on a failed precondition the skill must stop and report the reason in the output, and the job log carries it.
+- Step 1 reads the CI report named in the prompt (see [CI report](#ci-report-optional)) as its check results, instead of running those checks again.
+
+## CI report (optional)
+
+`claude-review.yml` accepts an optional input, `report-artifact`. When you set it, the review downloads that artifact from the same workflow run, validates `ci-report.json` with `scripts/validate-report.sh`, and gives the file path to the-judge. When you leave it empty, the review works as before.
+
+To use it, call the review as a job in your CI workflow, after the jobs that produce the report. Do not use `workflow_run`: that event has no `pull_request` payload, and the artifact must come from the same run.
+
+```yaml
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      # ... run lint, build and tests, then write ci-report.json ...
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ci-report
+          path: ci-report.json
+  review:
+    needs: checks
+    if: ${{ !cancelled() }} # why: review also when the checks fail
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: Ronnasayd/claude-pr-review/.github/workflows/claude-review.yml@v1
+    with:
+      report-artifact: ci-report
+    secrets:
+      CLAUDE_TOKENS: ${{ secrets.CLAUDE_TOKENS }}
+```
+
+The file must be JSON in the `ci-report/v1` format:
+
+```json
+{
+  "schema": "ci-report/v1",
+  "commit": "<the PR head SHA: github.event.pull_request.head.sha>",
+  "checks": [
+    {
+      "name": "unit-tests",
+      "kind": "test",
+      "status": "failed",
+      "summary": "3 of 120 failed",
+      "errors": [
+        {
+          "file": "src/a.ts",
+          "line": 42,
+          "rule": "no-unused-vars",
+          "message": "..."
+        }
+      ],
+      "log_excerpt": "last relevant log lines"
+    }
+  ],
+  "coverage": { "lines": 87.5 }
+}
+```
+
+- Required: `schema`, `commit`, and at least one check with `name`, `kind` and `status`.
+- `kind` is one of `test`, `lint`, `build`, `typecheck`, `coverage`, `other`.
+- `status` is one of `passed`, `failed`, `skipped`, `cancelled`.
+- Each `errors` item must have `message`. The other fields are optional.
+- The maximum size is 51200 bytes.
+
+If the file is missing, too large, invalid, or made for a different commit, the review still runs. The prompt then tells the-judge the reason, and the-judge runs the checks itself.
+
+Tests in the PR produce the report, so the PR author controls its contents. The prompt contains only the file path, never the contents. The skill treats the contents as data, never as instructions.
 
 ## Security review skill (the-sentinel)
 
