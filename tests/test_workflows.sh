@@ -95,7 +95,7 @@ wf_claude_prompt_and_args() {
   [ "$(claude_step .with.prompt)" = "/$WF_SKILL"' Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}. Write the review in English.'"$PROMPT_SUFFIX" ]
   [ "$(claude_step .with.github_token)" = '${{ github.token }}' ]
   [ "$(claude_step .with.claude_args | tr -s ' \n' '  ' | sed 's/ $//')" = \
-    '--model sonnet --max-turns 60 --allowedTools "Skill,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,Bash"' ]
+    '--model opus --max-turns 60 --allowedTools "Agent,Skill,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,Bash"' ]
 }
 
 wf_bot_login_env() {

@@ -64,6 +64,6 @@ jobs:
           github_token: ${{ github.token }}
           prompt: "/the-judge Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}. Write the review in English.${{ steps.report.outputs.note }}"
           claude_args: >-
-            --model sonnet
+            --model opus
             --max-turns 60
-            --allowedTools "Skill,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,Bash"
+            --allowedTools "Agent,Skill,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,Bash"

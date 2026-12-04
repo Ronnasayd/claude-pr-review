@@ -77,7 +77,7 @@ sequenceDiagram
     2. `actions/checkout@v7` with `repository: Ronnasayd/claude-pr-review`, `ref: v1`, `path: _ci`, `persist-credentials: false`; no `token:` input, the default token reads a public repo (CCR-23)
     3. `Pick token` (`id: pick`): `bash _ci/scripts/pick-token.sh` with `env: TOKENS: ${{ secrets.CLAUDE_TOKENS }}` (CCR-06..10)
     4. `Install skill`: `mkdir -p ~/.claude/skills && cp -r _ci/skills/the-judge ~/.claude/skills/ && rm -rf _ci` (CCR-03)
-    5. `anthropics/claude-code-action@v1` with `claude_code_oauth_token: ${{ steps.pick.outputs.token }}`, `github_token: ${{ github.token }}`, the CCR-04 prompt and `claude_args` (`--max-turns 60`, `--allowedTools "Skill,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,Bash"`); `env: JUDGE_BOT_LOGIN: github-actions[bot]`
+    5. `anthropics/claude-code-action@v1` with `claude_code_oauth_token: ${{ steps.pick.outputs.token }}`, `github_token: ${{ github.token }}`, the CCR-04 prompt and `claude_args` (`--model opus`, `--max-turns 60`, `--allowedTools "Agent,Skill,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,Bash"`); `env: JUDGE_BOT_LOGIN: github-actions[bot]`
 - **Dependencies**: `actions/checkout@v7` (latest release v7.0.1; v7.0.0 only adds a block on fork checkout for `pull_request_target`/`workflow_run`), `anthropics/claude-code-action@v1`
 - **Reuses**: plan YAML, minus `CI_TEMPLATES_TOKEN`, `id-token: write` and the `_ci` checkout `token:` input (superseded by spec decisions)
 
